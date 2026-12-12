@@ -1809,7 +1809,10 @@ RGY_ERR TSReplace::writeReplacedPMT(const RGYTSDemuxResult& result) {
         const int esPid = ((table[pos + 1] & 0x1f) << 8) | table[pos + 2];
         const int esInfoLength = ((table[pos + 3] & 0x03) << 8) | table[pos + 4];
         
-        if (streamType == RGYTSStreamType::H262_VIDEO) {
+        // 入力がH.264/H.265 (レコーダーのm2ts等) の場合も、置換先コーデックのstream typeに書き換える
+        if (streamType == RGYTSStreamType::H262_VIDEO
+            || streamType == RGYTSStreamType::H264_VIDEO
+            || streamType == RGYTSStreamType::H265_VIDEO) {
             buf.push_back((uint8_t)m_videoReplace->getVideoStreamType());     // stream typeの上書き
             buf.push_back((uint8_t)((m_vidPIDReplace & 0x1fff) >> 8) | (table[pos + 1] & 0xE0)); // PIDの上書き
             buf.push_back((uint8_t) (m_vidPIDReplace & 0x00ff));                                 // PIDの上書き
