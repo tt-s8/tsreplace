@@ -1433,6 +1433,14 @@ RGY_ERR TSReplace::readTS(std::vector<uniqueRGYTSPacket>& packetBuffer) {
             return RGY_ERR_NONE;
         }
     }
+    // 192byte単位 (m2ts) では最後のパケットがバッファに残るため、終端で取り出す
+    auto packets = m_tsPktSplitter->flush();
+    if (packets.size() > 0) {
+        for (auto& pkt : packets) {
+            packetBuffer.push_back(std::move(pkt));
+        }
+        return RGY_ERR_NONE;
+    }
     AddMessage(RGY_LOG_DEBUG, _T("Reached input ts EOF (main thread).\n"));
     return RGY_ERR_MORE_DATA;
 }

@@ -631,7 +631,8 @@ std::tuple<RGY_ERR, RGYTSDemuxResult> RGYTSDemuxer::parse(const RGYTSPacket *pkt
     if (m_pat) {
         const RGYTS_PMT_PID *pmt_pid = nullptr;
         for (const auto& pmt : m_pat->pmt) {
-            if (packetHeader.PID == pmt.pmt_pid) {
+            // program_number=0はNIT (パーシャルTSではSIT) のPIDであり、PMTではない
+            if (pmt.program_number != 0 && packetHeader.PID == pmt.pmt_pid) {
                 pmt_pid = &pmt;
                 break;
             }
@@ -735,7 +736,8 @@ RGYTSPacketSplitter::RGYTSPacketSplitter() :
     m_readBuf(),
     m_packetContainer(),
     m_packetSize(0),
-    m_synced(false) {
+    m_synced(false),
+    m_packetSizeLogOutput(false) {
 
 }
 
@@ -852,21 +854,55 @@ std::tuple<RGY_ERR, std::vector<uniqueRGYTSPacket>> RGYTSPacketSplitter::split(v
             return { RGY_ERR_NONE, std::move(packets) };
         }
         m_synced = true;
-
-        auto pkt = m_packetContainer.getEmpty();
-        pkt->packet.resize(m_packetSize);
-        memcpy(pkt->packet.data(), m_readBuf.data(), m_packetSize);
-        m_readBuf.removeData(m_packetSize);
-
-        pkt->header = parsePacketHeader(pkt->packet.data(), m_readBuf.pos());
+        auto pkt = makePacket();
         if (pkt->header.Sync != TS_SYNC_BYTE) {
             return { RGY_ERR_INVALID_BINARY, std::move(packets) };
         }
-
         if (pkt->header.TsErr) {
             continue;
         }
         packets.push_back(std::move(pkt));
     }
     return { RGY_ERR_NONE, std::move(packets) };
+}
+
+uniqueRGYTSPacket RGYTSPacketSplitter::makePacket() {
+    if (m_packetSize != 188 && !m_packetSizeLogOutput) {
+        // BDAV形式のm2ts (192byte) 等は、188byteのTSパケットに変換して処理する
+        // 192byteの場合は同期バイトの後ろ188byteがTSパケットで、
+        // 残りの4byteは次のパケットのTP_extra_headerになる
+        // 204byteの場合は後ろの16byteが誤り訂正符号になる
+        if (m_log) {
+            m_log->write(RGY_LOG_INFO, RGY_LOGT_IN,
+                _T("Input ts packet size is %d byte, converting to 188 byte packets.\n"), m_packetSize);
+        }
+        m_packetSizeLogOutput = true;
+    }
+    auto pkt = m_packetContainer.getEmpty();
+    pkt->packet.resize(188);
+    memcpy(pkt->packet.data(), m_readBuf.data(), 188);
+    // 入力終端ではパケット単位に満たない分しか残っていないことがある
+    m_readBuf.removeData(std::min<int64_t>(m_packetSize, (int64_t)m_readBuf.size()));
+    pkt->header = parsePacketHeader(pkt->packet.data(), m_readBuf.pos());
+    return pkt;
+}
+
+std::vector<uniqueRGYTSPacket> RGYTSPacketSplitter::flush() {
+    std::vector<uniqueRGYTSPacket> packets;
+    while ((int)m_readBuf.size() >= 188) {
+        if (!m_synced || m_readBuf.data()[0] != TS_SYNC_BYTE) {
+            m_synced = false;
+            const int offset = findsync(m_readBuf.data(), (int)m_readBuf.size(), &m_packetSize);
+            if (offset < 0) break;
+            m_readBuf.removeData(offset);
+            if ((int)m_readBuf.size() < 188) break;
+        }
+        m_synced = true;
+        auto pkt = makePacket();
+        if (pkt->header.Sync != TS_SYNC_BYTE) break;
+        if (!pkt->header.TsErr) {
+            packets.push_back(std::move(pkt));
+        }
+    }
+    return packets;
 }

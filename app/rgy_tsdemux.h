@@ -199,8 +199,12 @@ public:
     virtual ~RGYTSPacketSplitter();
     RGY_ERR init(std::shared_ptr<RGYLog> log);
     std::tuple<RGY_ERR, std::vector<uniqueRGYTSPacket>> split(void *ptr, const size_t addSize);
+    // 入力終端で残った最後のパケットを取り出す (192byte単位では末尾に188byteだけ残る)
+    std::vector<uniqueRGYTSPacket> flush();
     int64_t pos() const { return m_readBuf.pos(); }
 protected:
+    // バッファ先頭の同期バイトから188byteのTSパケットを切り出す
+    uniqueRGYTSPacket makePacket();
     RGYTSPacketHeader parsePacketHeader(const uint8_t *ptr, const int64_t pos);
     void parsePacketHeaderAdaption(RGYTSPacketHeader& pktHeader, const uint8_t *ptr);
 
@@ -209,6 +213,7 @@ protected:
     RGYTSPacketContainer m_packetContainer;
     int m_packetSize;
     bool m_synced;
+    bool m_packetSizeLogOutput;
 };
 
 #endif //__RGY_TS_DEMUX_H__
